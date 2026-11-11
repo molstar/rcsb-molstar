@@ -12,19 +12,17 @@ import { StructureElement, Bond } from 'molstar/lib/mol-model/structure';
 import { Location } from 'molstar/lib/mol-model/location';
 import { CustomProperty } from 'molstar/lib/mol-model-props/common/custom-property';
 import { TableLegend } from 'molstar/lib/mol-util/legend';
-import { RSCC, RSCCProvider } from './prop';
+import { RSCC, RSCCCategory, RSCCProvider } from './prop';
 
 const DefaultColor = Color(0xaaaaaa);
-const Colors = [DefaultColor, Color(0xff7d45), Color(0xffdb13), Color(0x65cbf3), Color(0x0053d6)];
-const ConfidenceColors: { [k: string]: Color } = {
-    'No Score': Colors[0],
-    'Very low confidence': Colors[1],
-    'Low confidence': Colors[2],
-    'Well resolved': Colors[3],
-    'Very well resolved': Colors[4]
+const CategoryColors: { [k in RSCCCategory]: Color } = {
+    'Very low confidence': Color(0xff7d45),
+    'Low confidence': Color(0xffdb13),
+    'Well resolved': Color(0x65cbf3),
+    'Very well resolved': Color(0x0053d6)
 };
 
-const ConfidenceColorLegend = TableLegend(Object.entries(ConfidenceColors));
+const Legend = TableLegend([['No Score', DefaultColor], ...Object.entries(CategoryColors)]);
 
 export function getRSCCColorThemeParams(ctx: ThemeDataContext) {
     const categories = RSCC.getCategories(ctx.structure);
@@ -50,18 +48,15 @@ export type RSCCColorThemeParams = ReturnType<typeof getRSCCColorThemeParams>
 export function RSCCColorTheme(ctx: ThemeDataContext, props: PD.Values<RSCCColorThemeParams>): ColorTheme<RSCCColorThemeParams> {
     let color: LocationColor = () => DefaultColor;
 
-    if (ctx.structure && ctx.structure.models.length > 0 && ctx.structure.models[0].customProperties.has(RSCCProvider.descriptor)) {
-        const l = StructureElement.Location.create(ctx.structure.root);
+    if (RSCC.hasData(ctx.structure)) {
+        const l = StructureElement.Location.create(ctx.structure!.root);
+        // 'category' mode: only highlight residues of the selected category
+        const kind = props.type.name === 'category' ? props.type.params.kind : undefined;
 
         const getColor = (location: StructureElement.Location): Color => {
-            const score: string = RSCC.getScore(location)[1];
-
-            if (props.type.name !== 'score') {
-                const categoryProp = props.type.params.kind;
-                if (score === categoryProp) return ConfidenceColors[score];
-            }
-
-            return ConfidenceColors[score];
+            const category = RSCC.getCategory(location);
+            if (!category || (kind && category !== kind)) return DefaultColor;
+            return CategoryColors[category];
         };
 
         color = (location: Location) => {
@@ -83,7 +78,7 @@ export function RSCCColorTheme(ctx: ThemeDataContext, props: PD.Values<RSCCColor
         color,
         props,
         description: 'Assigns residue colors according to the real-space correlation coefficient (RSCC) for polymer residues. Colors range from orange (very low confidence) and yellow (low confidence) to cyan (well resolved) and blue (very well resolved). Categories were obtained by archive-wide statistical analysis. Data from wwPDB Validation Report, obtained via RCSB PDB.',
-        legend: ConfidenceColorLegend
+        legend: Legend
     };
 }
 

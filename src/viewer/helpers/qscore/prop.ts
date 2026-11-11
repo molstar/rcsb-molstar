@@ -27,10 +27,7 @@ export namespace QScore {
     /** @returns the Q-score of the residue or `undefined` if there is none */
     export function getScore(e: StructureElement.Location): number | undefined {
         if (!Unit.isAtomic(e.unit)) return;
-        const prop = QScoreProvider.get(e.unit.model).value;
-        if (!prop || !prop.data) return;
-        const rI = e.unit.residueIndex[e.element];
-        return prop.data.score.get(rI);
+        return QScoreProvider.get(e.unit.model).value?.data?.score.get(e.unit.residueIndex[e.element]);
     }
 
     export function isApplicable(ctx: ThemeDataContext) {
@@ -91,7 +88,7 @@ export type QScoreProps = PD.Values<QScoreParams>
 export const QScoreProvider: CustomModelProperty.Provider<QScoreParams, QScore> = CustomModelProperty.createProvider({
     label: 'Q-score',
     descriptor: CustomPropertyDescriptor({
-        name: 'rcsb_q_score'
+        name: 'rcsb_qscore'
     }),
     type: 'static',
     defaultParams: QScoreParams,

@@ -24,7 +24,7 @@ interface ValidationReportState extends CollapsableState {
 }
 
 const ValidationReportTag = 'validation-report';
-const RSCCReportTag = 'rscc';
+const RSCCTag = 'rscc';
 const QScoreTag = 'qscore';
 
 const _QualityIcon = <svg width='50px' height='50px' viewBox='0 0 38 47'>
@@ -133,7 +133,7 @@ export class ValidationReportControls extends CollapsableControls<{}, Validation
             // happens e.g. for pdb_00004hhb or pdb_00001mbn (no RSCC values in validation report)
             this.setState(({ errorStates }) => {
                 const errors = new Set(errorStates);
-                errors.add(RSCCReportTag);
+                errors.add(RSCCTag);
                 return { errorStates: errors };
             });
         }
@@ -163,7 +163,7 @@ export class ValidationReportControls extends CollapsableControls<{}, Validation
     get actions(): ActionMenu.Items {
         const noValidationReport = this.noValidationReport;
         const validationReportError = this.state.errorStates.has(ValidationReportTag);
-        const rsccReportError = this.state.errorStates.has(RSCCReportTag);
+        const rsccError = this.state.errorStates.has(RSCCTag);
         const out: ActionMenu.Items = [
             {
                 kind: 'item',
@@ -174,7 +174,7 @@ export class ValidationReportControls extends CollapsableControls<{}, Validation
         ];
 
         if (this.rsccData) {
-            const noRSCC = noValidationReport || rsccReportError || RSCC.isUnavailable(this.pivot.cell.obj!.data.models[0]);
+            const noRSCC = noValidationReport || rsccError || RSCC.isUnavailable(this.pivot.cell.obj!.data.models[0]);
             out.push({
                 kind: 'item',
                 label: validationReportError ? 'Failed to Obtain RSCC Values' : (noRSCC ? 'No RSCC Values Available' : 'Experimental Support Confidence'),
