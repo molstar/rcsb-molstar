@@ -346,6 +346,8 @@ export const RcsbPreset = TrajectoryHierarchyPresetProvider({
                 representation = await plugin.builders.structure.representation.applyPreset(structureProperties!, 'auto', presetParams);
             }
         } else if (p.kind === 'coordination-geometry') {
+            // pick individual metal and coordinating atoms (Atom/Coarse Element)
+            plugin.managers.interactivity.setProps({ granularity: 'element' });
             representation = await plugin.builders.structure.representation.applyPreset<any>(structureProperties!, CoordinationGeometryPreset, { ...presetParams, target: p.target, showLabels: p.showLabels ?? true });
         } else if (p.kind === 'nakb') {
             representation = await plugin.builders.structure.representation.applyPreset<any>(structureProperties!, 'auto', { ...presetParams, theme: { globalName: 'nakb', focus: { name: 'nakb' } } });
