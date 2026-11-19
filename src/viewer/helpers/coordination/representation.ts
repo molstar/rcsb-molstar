@@ -25,10 +25,12 @@ import { ComplexVisual, StructureRepresentation, StructureRepresentationProvider
 import { Representation, RepresentationContext, RepresentationParamsGetter } from 'molstar/lib/mol-repr/representation';
 
 /**
- * Coordination geometry of metal atoms, drawn from the metal's heavy-atom ligands (covalent or metal coordination
- * bonds, as in Mol*'s 'polyhedron' representation, which is limited to 4+ bonds and non-planar geometries):
+ * Coordination geometry of metal atoms, drawn from the metal's heavy-atom ligands as defined by the metal coordination
+ * records of the file: `_struct_conn` 'metalc' (inter-residue) and `chem_comp_bond` (intra-residue). Unlike Mol*'s
+ * 'polyhedron' representation, planar geometries and fewer than 4 ligands are supported:
  * - 2 ligands: triangle formed by the metal and both ligands (nothing for linear geometry)
- * - 3 ligands: triangle formed by the ligands (trigonal planar/pyramidal)
+ * - 3 ligands: triangle formed by the ligands if the metal lies in their plane (trigonal planar), otherwise
+ *   the pyramid with the metal as apex (trigonal pyramidal)
  * - 4+ ligands: convex hull of the ligands (polyhedron), or a flat polygon if the ligands are coplanar (square planar)
  */
 
@@ -39,15 +41,20 @@ export type MetalSite = {
     ligands: StructureElement.Location[]
 }
 
+/**
+ * Metal coordination bond given in the file: `_struct_conn` 'metalc' records (inter-residue) or `chem_comp_bond`
+ * entries involving a metal (intra-residue, flagged as metal coordination by Mol*). Bonds computed from distances
+ * are ignored.
+ */
 function isCoordinationBond(flag: BondType.Flag) {
-    return BondType.isCovalent(flag) || BondType.is(flag, BondType.Flag.MetallicCoordination);
+    return BondType.is(flag, BondType.Flag.MetallicCoordination) && !BondType.is(flag, BondType.Flag.Computed);
 }
 
 function isHydrogen(unit: Unit.Atomic, index: StructureElement.UnitIndex) {
     return unit.model.atomicHierarchy.atoms.type_symbol.value(unit.elements[index]) === 'H';
 }
 
-/** Heavy atoms bonded (covalent or metal coordination) to the given atom. */
+/** Heavy atoms coordinating the given metal atom, see `isCoordinationBond`. */
 function getLigands(structure: Structure, unit: Unit.Atomic, index: StructureElement.UnitIndex) {
     const ligands: StructureElement.Location[] = [];
     const { offset, b, edgeProps: { flags } } = unit.bonds;
@@ -136,21 +143,46 @@ function addPolygon(state: MeshBuilder.State, positions: Vec3[]) {
     }
 }
 
+/** Max distance (Å) of the metal from the plane of its 3 ligands for the geometry to be trigonal planar. */
+const TrigonalPlanarTolerance = 0.25;
+
+/** Distance of `p` from the plane through `a`, `b`, `c`, or `undefined` if they are collinear. */
+function distanceToPlane(p: Vec3, a: Vec3, b: Vec3, c: Vec3) {
+    Vec3.cross(_normal, Vec3.sub(_a, b, a), Vec3.sub(_b, c, a));
+    const l = Vec3.magnitude(_normal);
+    if (l < 1e-3) return undefined;
+    return Math.abs(Vec3.dot(Vec3.sub(_d, p, a), _normal)) / l;
+}
+
+/** Adds the closed convex hull of `positions`; returns false if it is degenerate (fewer than 4 non-coplanar points). */
+function addHull(state: MeshBuilder.State, positions: Vec3[]) {
+    const { indices } = convexHull(positions);
+    for (let i = 0; i < indices.length; i += 3) {
+        MeshBuilder.addTriangle(state, positions[indices[i]], positions[indices[i + 1]], positions[indices[i + 2]]);
+    }
+    return indices.length > 0;
+}
+
 function addSite(state: MeshBuilder.State, site: MetalSite) {
+    const metal = position({ unit: site.unit, element: site.unit.elements[site.index] });
     const ligands = site.ligands.map(position);
     if (ligands.length === 2) {
         // metal and its two ligands
-        addPolygon(state, [position({ unit: site.unit, element: site.unit.elements[site.index] }), ...ligands]);
+        addPolygon(state, [metal, ...ligands]);
         return;
     }
-    const hull = ligands.length >= 4 ? convexHull(ligands) : undefined;
-    if (hull && hull.indices.length > 0) {
-        for (let i = 0; i < hull.indices.length; i += 3) {
-            MeshBuilder.addTriangle(state, ligands[hull.indices[i]], ligands[hull.indices[i + 1]], ligands[hull.indices[i + 2]]);
+    if (ligands.length === 3) {
+        const d = distanceToPlane(metal, ligands[0], ligands[1], ligands[2]);
+        if (d !== undefined && d <= TrigonalPlanarTolerance) {
+            // trigonal planar: metal in the ligand plane
+            addPolygon(state, ligands);
+        } else if (!addHull(state, [metal, ...ligands])) {
+            // collinear ligands: flat polygon through the metal
+            addPolygon(state, [metal, ...ligands]);
         }
-    } else {
-        addPolygon(state, ligands);
+        return;
     }
+    if (!addHull(state, ligands)) addPolygon(state, ligands);
 }
 
 export const CoordinationGeometryMeshParams = {
