@@ -8,6 +8,7 @@ import { Vec3 } from 'molstar/lib/mol-math/linear-algebra';
 import { convexHull } from 'molstar/lib/mol-math/geometry/convex-hull';
 import { Structure, StructureElement, Unit } from 'molstar/lib/mol-model/structure';
 import { BondType } from 'molstar/lib/mol-model/structure/model/types';
+import { ComponentBond } from 'molstar/lib/mol-model-formats/structure/property/bonds/chem_comp';
 import { isMetal } from 'molstar/lib/mol-model/structure/model/properties/atomic/types';
 import { Interval, OrderedSet, SortedArray } from 'molstar/lib/mol-data/int';
 import { EmptyLoci, Loci } from 'molstar/lib/mol-model/loci';
@@ -26,7 +27,8 @@ import { Representation, RepresentationContext, RepresentationParamsGetter } fro
 
 /**
  * Coordination geometry of metal atoms, drawn from the metal's heavy-atom ligands as defined by the metal coordination
- * records of the file: `_struct_conn` 'metalc' (inter-residue) and `chem_comp_bond` (intra-residue). Unlike Mol*'s
+ * records of the file: `_struct_conn` 'metalc' (inter-residue) and `chem_comp_bond` (intra-residue; if missing,
+ * Mol*'s distance-based bonds within the metal's residue, excluding metal-metal contacts). Unlike Mol*'s
  * 'polyhedron' representation, planar geometries and fewer than 4 ligands are supported:
  * - 2 ligands: triangle formed by the metal and both ligands (nothing for linear geometry)
  * - 3 ligands: triangle formed by the ligands if the metal lies in their plane (trigonal planar), otherwise
@@ -44,23 +46,49 @@ export type MetalSite = {
 /**
  * Metal coordination bond given in the file: `_struct_conn` 'metalc' records (inter-residue) or `chem_comp_bond`
  * entries involving a metal (intra-residue, flagged as metal coordination by Mol*). Bonds computed from distances
- * are ignored.
+ * are ignored, except as a fallback for intra-residue bonds, see `getLigands`.
  */
 function isCoordinationBond(flag: BondType.Flag) {
     return BondType.is(flag, BondType.Flag.MetallicCoordination) && !BondType.is(flag, BondType.Flag.Computed);
+}
+
+function isComputedCoordinationBond(flag: BondType.Flag) {
+    return BondType.is(flag, BondType.Flag.MetallicCoordination) && BondType.is(flag, BondType.Flag.Computed);
 }
 
 function isHydrogen(unit: Unit.Atomic, index: StructureElement.UnitIndex) {
     return unit.model.atomicHierarchy.atoms.type_symbol.value(unit.elements[index]) === 'H';
 }
 
-/** Heavy atoms coordinating the given metal atom, see `isCoordinationBond`. */
+/** True if the file has no `chem_comp_bond` entries for the component of the given atom. */
+function lacksComponentBonds(unit: Unit.Atomic, index: StructureElement.UnitIndex) {
+    const { model } = unit;
+    const compId = model.atomicHierarchy.atoms.label_comp_id.value(unit.elements[index]);
+    return !ComponentBond.Provider.get(model)?.entries.has(compId);
+}
+
+/**
+ * Heavy atoms coordinating the given metal atom, see `isCoordinationBond`. If the file has no `chem_comp_bond`
+ * entries for the metal's component (e.g. SF4), the intra-residue bonds computed by Mol* from distances are used
+ * instead, excluding metal-metal contacts (e.g. Fe-Fe in iron-sulfur clusters).
+ */
 function getLigands(structure: Structure, unit: Unit.Atomic, index: StructureElement.UnitIndex) {
     const ligands: StructureElement.Location[] = [];
     const { offset, b, edgeProps: { flags } } = unit.bonds;
+    const { type_symbol } = unit.model.atomicHierarchy.atoms;
+    const { residueIndex, elements } = unit;
+    let fallback: boolean | undefined; // lazily evaluated
     for (let i = offset[index], il = offset[index + 1]; i < il; ++i) {
         const j = b[i] as StructureElement.UnitIndex;
-        if (isCoordinationBond(flags[i]) && !isHydrogen(unit, j)) ligands.push(StructureElement.Location.create(structure, unit, unit.elements[j]));
+        if (isHydrogen(unit, j)) continue;
+        let isLigand = isCoordinationBond(flags[i]);
+        if (!isLigand && isComputedCoordinationBond(flags[i])
+            && residueIndex[elements[j]] === residueIndex[elements[index]]
+            && !isMetal(type_symbol.value(elements[j]))) {
+            if (fallback === undefined) fallback = lacksComponentBonds(unit, index);
+            isLigand = fallback;
+        }
+        if (isLigand) ligands.push(StructureElement.Location.create(structure, unit, elements[j]));
     }
     const { interUnitBonds } = structure;
     for (const e of interUnitBonds.getEdgeIndices(index, unit.id)) {
