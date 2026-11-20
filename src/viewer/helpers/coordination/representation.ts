@@ -31,9 +31,10 @@ import { Representation, RepresentationContext, RepresentationParamsGetter } fro
  * Mol*'s distance-based bonds within the metal's residue, excluding metal-metal contacts). Unlike Mol*'s
  * 'polyhedron' representation, planar geometries and fewer than 4 ligands are supported:
  * - 2 ligands: triangle formed by the metal and both ligands (nothing for linear geometry)
- * - 3 ligands: triangle formed by the ligands if the metal lies in their plane (trigonal planar), otherwise
- *   the pyramid with the metal as apex (trigonal pyramidal)
- * - 4+ ligands: convex hull of the ligands (polyhedron), or a flat polygon if the ligands are coplanar (square planar)
+ * - coplanar ligands: polygon formed by the ligands if the metal lies in their plane (trigonal/square planar),
+ *   otherwise the pyramid with the metal as apex (e.g. trigonal pyramidal)
+ * - other ligands: convex hull of the ligands if it encloses the metal (polyhedron), otherwise the convex hull of
+ *   the metal and the ligands, e.g. when ligands are missing from the model
  */
 
 export type MetalSite = {
@@ -135,14 +136,16 @@ function addTwoSidedTriangle(state: MeshBuilder.State, a: Vec3, b: Vec3, c: Vec3
     MeshBuilder.addTriangle(state, a, c, b);
 }
 
-/** Adds the convex polygon through (nearly) coplanar `positions` as a triangle fan around their centroid. */
-function addPolygon(state: MeshBuilder.State, positions: Vec3[]) {
+/**
+ * Sets `_centroid` and the unit `_normal` of the plane through `positions` (normal: largest cross product of
+ * centroid-relative vectors). Returns false if the positions are collinear.
+ */
+function setPlane(positions: Vec3[]) {
     const n = positions.length;
     Vec3.set(_centroid, 0, 0, 0);
     for (const p of positions) Vec3.add(_centroid, _centroid, p);
     Vec3.scale(_centroid, _centroid, 1 / n);
 
-    // plane normal: largest cross product of centroid-relative vectors
     let best = 0;
     for (let i = 0; i < n; ++i) {
         for (let j = i + 1; j < n; ++j) {
@@ -151,8 +154,20 @@ function addPolygon(state: MeshBuilder.State, positions: Vec3[]) {
             if (l > best) { best = l; Vec3.copy(_normal, _d); }
         }
     }
-    if (best < 1e-6) return; // collinear, e.g. linear coordination
+    if (best < 1e-6) return false;
     Vec3.normalize(_normal, _normal);
+    return true;
+}
+
+/** Distance of `p` from the plane set by `setPlane`. */
+function distanceToPlane(p: Vec3) {
+    return Math.abs(Vec3.dot(Vec3.sub(_d, p, _centroid), _normal));
+}
+
+/** Adds the convex polygon through (nearly) coplanar `positions` as a triangle fan around their centroid. */
+function addPolygon(state: MeshBuilder.State, positions: Vec3[]) {
+    const n = positions.length;
+    if (!setPlane(positions)) return; // collinear, e.g. linear coordination
 
     if (n === 3) {
         addTwoSidedTriangle(state, positions[0], positions[1], positions[2]);
@@ -171,16 +186,11 @@ function addPolygon(state: MeshBuilder.State, positions: Vec3[]) {
     }
 }
 
-/** Max distance (Å) of the metal from the plane of its 3 ligands for the geometry to be trigonal planar. */
-const TrigonalPlanarTolerance = 0.25;
-
-/** Distance of `p` from the plane through `a`, `b`, `c`, or `undefined` if they are collinear. */
-function distanceToPlane(p: Vec3, a: Vec3, b: Vec3, c: Vec3) {
-    Vec3.cross(_normal, Vec3.sub(_a, b, a), Vec3.sub(_b, c, a));
-    const l = Vec3.magnitude(_normal);
-    if (l < 1e-3) return undefined;
-    return Math.abs(Vec3.dot(Vec3.sub(_d, p, a), _normal)) / l;
-}
+/**
+ * Distance tolerance (Å): ligands within it of their common plane are coplanar, a metal within it of that plane
+ * lies in the plane, and a metal within it outside the ligands' convex hull is enclosed by them.
+ */
+const PlanarityTolerance = 0.25;
 
 /** Adds the closed convex hull of `positions`; returns false if it is degenerate (fewer than 4 non-coplanar points). */
 function addHull(state: MeshBuilder.State, positions: Vec3[]) {
@@ -191,26 +201,50 @@ function addHull(state: MeshBuilder.State, positions: Vec3[]) {
     return indices.length > 0;
 }
 
+/** Largest signed distance of `p` from the (outward oriented) faces of a convex hull; > 0 if `p` is outside. */
+function distanceOutsideHull(p: Vec3, positions: Vec3[], indices: ArrayLike<number>) {
+    let max = -Infinity;
+    for (let i = 0; i < indices.length; i += 3) {
+        const a = positions[indices[i]];
+        Vec3.cross(_normal, Vec3.sub(_a, positions[indices[i + 1]], a), Vec3.sub(_b, positions[indices[i + 2]], a));
+        const l = Vec3.magnitude(_normal);
+        if (l < 1e-6) continue;
+        max = Math.max(max, Vec3.dot(Vec3.sub(_d, p, a), _normal) / l);
+    }
+    return max;
+}
+
+/**
+ * The metal is a vertex of the geometry unless it lies in the plane of coplanar ligands (e.g. trigonal or square
+ * planar) or is enclosed by the polyhedron of the ligands (e.g. tetrahedral, octahedral). Otherwise, e.g. if ligands
+ * are missing from the model, it is the apex of a pyramid over the ligands or a vertex of their joint hull.
+ */
 function addSite(state: MeshBuilder.State, site: MetalSite) {
     const metal = position({ unit: site.unit, element: site.unit.elements[site.index] });
     const ligands = site.ligands.map(position);
-    if (ligands.length === 2) {
-        // metal and its two ligands
-        addPolygon(state, [metal, ...ligands]);
-        return;
-    }
-    if (ligands.length === 3) {
-        const d = distanceToPlane(metal, ligands[0], ligands[1], ligands[2]);
-        if (d !== undefined && d <= TrigonalPlanarTolerance) {
-            // trigonal planar: metal in the ligand plane
-            addPolygon(state, ligands);
-        } else if (!addHull(state, [metal, ...ligands])) {
-            // collinear ligands: flat polygon through the metal
-            addPolygon(state, [metal, ...ligands]);
+    if (ligands.length >= 3 && setPlane(ligands)) {
+        let coplanar = true;
+        for (const l of ligands) {
+            if (distanceToPlane(l) > PlanarityTolerance) { coplanar = false; break; }
         }
-        return;
+        if (coplanar) {
+            // planar polygon if the metal is in the ligand plane, otherwise pyramid with the metal as apex
+            if (distanceToPlane(metal) <= PlanarityTolerance) addPolygon(state, ligands);
+            else if (!addHull(state, [metal, ...ligands])) addPolygon(state, ligands);
+            return;
+        }
+        // polyhedron of the ligands if it encloses the metal, otherwise the hull including the metal
+        const { indices } = convexHull(ligands);
+        if (indices.length > 0 && distanceOutsideHull(metal, ligands, indices) <= PlanarityTolerance) {
+            for (let i = 0; i < indices.length; i += 3) {
+                MeshBuilder.addTriangle(state, ligands[indices[i]], ligands[indices[i + 1]], ligands[indices[i + 2]]);
+            }
+            return;
+        }
+        if (addHull(state, [metal, ...ligands])) return;
     }
-    if (!addHull(state, ligands)) addPolygon(state, ligands);
+    // 2 ligands, or collinear ligands: flat polygon through the metal (nothing if the metal is collinear too)
+    addPolygon(state, [metal, ...ligands]);
 }
 
 export const CoordinationGeometryMeshParams = {
