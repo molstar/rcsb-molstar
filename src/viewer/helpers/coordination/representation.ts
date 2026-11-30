@@ -26,9 +26,9 @@ import { ComplexVisual, StructureRepresentation, StructureRepresentationProvider
 import { Representation, RepresentationContext, RepresentationParamsGetter } from 'molstar/lib/mol-repr/representation';
 
 /**
- * Coordination geometry of metal atoms, drawn from the metal's heavy-atom ligands as defined by the metal coordination
- * records of the file: `_struct_conn` 'metalc' (inter-residue) and `chem_comp_bond` (intra-residue; if missing,
- * Mol*'s distance-based bonds within the metal's residue, excluding metal-metal contacts). Unlike Mol*'s
+ * Coordination geometry of metal atoms, drawn from the metal's non-hydrogen, non-metal ligands (metal-metal bonds are
+ * excluded) as defined by the metal coordination records of the file: `_struct_conn` 'metalc' (inter-residue) and
+ * `chem_comp_bond` (intra-residue; if missing, Mol*'s distance-based bonds within the metal's residue). Unlike Mol*'s
  * 'polyhedron' representation, planar geometries and fewer than 4 ligands are supported:
  * - 2 ligands: triangle formed by the metal and both ligands (nothing for linear geometry)
  * - coplanar ligands: polygon formed by the ligands if the metal lies in their plane (trigonal/square planar),
@@ -57,8 +57,10 @@ function isComputedCoordinationBond(flag: BondType.Flag) {
     return BondType.is(flag, BondType.Flag.MetallicCoordination) && BondType.is(flag, BondType.Flag.Computed);
 }
 
-function isHydrogen(unit: Unit.Atomic, index: StructureElement.UnitIndex) {
-    return unit.model.atomicHierarchy.atoms.type_symbol.value(unit.elements[index]) === 'H';
+/** Ligand atoms are non-hydrogen, non-metal atoms: metal-metal bonds (e.g. Cu-Cu in CUA) are not coordination. */
+function isLigandAtom(unit: Unit.Atomic, index: StructureElement.UnitIndex) {
+    const symbol = unit.model.atomicHierarchy.atoms.type_symbol.value(unit.elements[index]);
+    return symbol !== 'H' && !isMetal(symbol);
 }
 
 /** True if the file has no `chem_comp_bond` entries for the component of the given atom. */
@@ -69,23 +71,21 @@ function lacksComponentBonds(unit: Unit.Atomic, index: StructureElement.UnitInde
 }
 
 /**
- * Heavy atoms coordinating the given metal atom, see `isCoordinationBond`. If the file has no `chem_comp_bond`
- * entries for the metal's component (e.g. SF4), the intra-residue bonds computed by Mol* from distances are used
- * instead, excluding metal-metal contacts (e.g. Fe-Fe in iron-sulfur clusters).
+ * Non-hydrogen, non-metal atoms coordinating the given metal atom, see `isCoordinationBond`. If the file has no
+ * `chem_comp_bond` entries for the metal's component (e.g. SF4), the intra-residue bonds computed by Mol* from
+ * distances are used instead.
  */
 function getLigands(structure: Structure, unit: Unit.Atomic, index: StructureElement.UnitIndex) {
     const ligands: StructureElement.Location[] = [];
     const { offset, b, edgeProps: { flags } } = unit.bonds;
-    const { type_symbol } = unit.model.atomicHierarchy.atoms;
     const { residueIndex, elements } = unit;
     let fallback: boolean | undefined; // lazily evaluated
     for (let i = offset[index], il = offset[index + 1]; i < il; ++i) {
         const j = b[i] as StructureElement.UnitIndex;
-        if (isHydrogen(unit, j)) continue;
+        if (!isLigandAtom(unit, j)) continue;
         let isLigand = isCoordinationBond(flags[i]);
         if (!isLigand && isComputedCoordinationBond(flags[i])
-            && residueIndex[elements[j]] === residueIndex[elements[index]]
-            && !isMetal(type_symbol.value(elements[j]))) {
+            && residueIndex[elements[j]] === residueIndex[elements[index]]) {
             if (fallback === undefined) fallback = lacksComponentBonds(unit, index);
             isLigand = fallback;
         }
@@ -96,7 +96,7 @@ function getLigands(structure: Structure, unit: Unit.Atomic, index: StructureEle
         const bond = interUnitBonds.edges[e];
         const unitB = structure.unitMap.get(bond.unitB);
         if (!Unit.isAtomic(unitB)) continue;
-        if (isCoordinationBond(bond.props.flag) && !isHydrogen(unitB, bond.indexB)) ligands.push(StructureElement.Location.create(structure, unitB, unitB.elements[bond.indexB]));
+        if (isCoordinationBond(bond.props.flag) && isLigandAtom(unitB, bond.indexB)) ligands.push(StructureElement.Location.create(structure, unitB, unitB.elements[bond.indexB]));
     }
     return ligands;
 }
