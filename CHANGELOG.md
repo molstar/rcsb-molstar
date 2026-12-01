@@ -2,6 +2,12 @@
 
 [Semantic Versioning](https://semver.org/)
 
+## [2.15.3] - 2026-12-01
+### Bug fixes
+- `Viewer` & `LigandViewer` load methods wait for the WebGL canvas to be initialized; structures loaded right after construction were silently dropped (blank viewer, intermittent in Safari 26/Firefox)
+### API
+- `LigandViewer.plugin` getter
+
 ## [2.15.2] - 2026-11-04
 ### Bug fixes
 - Focus representation: show metal coordination bonds in ball & stick (e.g., Fe-S bonds within SF4 clusters)
