@@ -379,7 +379,16 @@ export class Viewer {
         return this._plugin.customState as ViewerState;
     }
 
+    /**
+     * Resolves once the WebGL canvas exists. Structures loaded before that never reach the scene (blank viewer),
+     * which callers could hit by loading right after the constructor returns. Rejects if WebGL initialization fails.
+     */
+    private whenCanvasReady() {
+        return this._plugin.canvas3dInitialized;
+    }
+
     async loadPdbId<P, S>(pdbId: string, config?: { props?: PresetProps; matrix?: Mat4; reprProvider?: TrajectoryHierarchyPresetProvider<P, S>, params?: P }) {
+        await this.whenCanvasReady();
         for (const provider of this.modelUrlProviders) {
             try {
                 const p = provider(pdbId);
@@ -400,6 +409,7 @@ export class Viewer {
     }
 
     async loadStructureFromUrl<P, S>(url: string, format: BuiltInTrajectoryFormat, isBinary: boolean, config?: {props?: PresetProps & { dataLabel?: string }; matrix?: Mat4; reprProvider?: TrajectoryHierarchyPresetProvider<P, S>, params?: P}) {
+        await this.whenCanvasReady();
         try {
             return await this.customState.modelLoader.load({ fileOrUrl: url, format, isBinary }, config?.props, config?.matrix, config?.reprProvider, config?.params);
         } catch (e) {
@@ -408,11 +418,13 @@ export class Viewer {
         }
     }
 
-    loadSnapshotFromUrl(url: string, type: PluginState.SnapshotType) {
+    async loadSnapshotFromUrl(url: string, type: PluginState.SnapshotType) {
+        await this.whenCanvasReady();
         return PluginCommands.State.Snapshots.OpenUrl(this._plugin, { url, type });
     }
 
-    loadStructureFromData<P, S>(data: string | number[], format: BuiltInTrajectoryFormat, isBinary: boolean, config?: {props?: PresetProps & { dataLabel?: string }; matrix?: Mat4; reprProvider?: TrajectoryHierarchyPresetProvider<P, S>, params?: P}) {
+    async loadStructureFromData<P, S>(data: string | number[], format: BuiltInTrajectoryFormat, isBinary: boolean, config?: {props?: PresetProps & { dataLabel?: string }; matrix?: Mat4; reprProvider?: TrajectoryHierarchyPresetProvider<P, S>, params?: P}) {
+        await this.whenCanvasReady();
         return this.customState.modelLoader.parse({ data, format, isBinary }, config?.props, config?.matrix, config?.reprProvider, config?.params);
     }
 
@@ -1040,7 +1052,17 @@ export class LigandViewer {
         return PluginCommands.State.RemoveObject(this._plugin, { state, ref: state.tree.root.ref });
     }
 
+    get plugin() {
+        return this._plugin;
+    }
+
+    /** Resolves once the WebGL canvas exists; see {@link Viewer} for why loads must wait for it. */
+    private whenCanvasReady() {
+        return this._plugin.canvas3dInitialized;
+    }
+
     async loadLigandId(id: string) {
+        await this.whenCanvasReady();
         for (const provider of this.modelUrlProviders) {
             try {
                 const p = provider(id);
