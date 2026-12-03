@@ -12,7 +12,7 @@ import { StateObjectCell, StateObjectRef } from 'molstar/lib/mol-state';
 import { PluginContext } from 'molstar/lib/mol-plugin/context';
 import { PluginStateObject } from 'molstar/lib/mol-plugin-state/objects';
 import { MolScriptBuilder as MS } from 'molstar/lib/mol-script/language/builder';
-import { ElementNames, isMetal } from 'molstar/lib/mol-model/structure/model/properties/atomic/types';
+import { ElementNames } from 'molstar/lib/mol-model/structure/model/properties/atomic/types';
 import { ElementSymbol } from 'molstar/lib/mol-model/structure/model/types';
 import { ObjectKeys } from 'molstar/lib/mol-util/type-helpers';
 import { ParamDefinition as PD } from 'molstar/lib/mol-util/param-definition';
@@ -21,7 +21,7 @@ import { ElementIndex, Structure, StructureElement, Unit } from 'molstar/lib/mol
 import { OrderedSet, SortedArray } from 'molstar/lib/mol-data/int';
 import { ColorNames } from 'molstar/lib/mol-util/color/names';
 import { Target } from '../selection';
-import { CoordinationGeometryParams, getMetalSites } from './representation';
+import { CoordinationGeometryParams, getMetalSites, isCoordinationMetal } from './representation';
 
 /**
  * Metals to show the coordination geometry for:
@@ -33,7 +33,7 @@ export type CoordinationTarget = Target & {
     readonly labelAtomId?: string
 }
 
-const MetalSymbols = ObjectKeys(ElementNames).filter(e => isMetal(e as ElementSymbol));
+const MetalSymbols = ObjectKeys(ElementNames).filter(e => isCoordinationMetal(e as ElementSymbol));
 
 /**
  * Metal atoms in the given chain (and atom). Without a chain, metal atoms of all non-polymer entities, i.e. ligands

@@ -7,9 +7,9 @@
 import { Vec3 } from 'molstar/lib/mol-math/linear-algebra';
 import { convexHull } from 'molstar/lib/mol-math/geometry/convex-hull';
 import { Structure, StructureElement, Unit } from 'molstar/lib/mol-model/structure';
-import { BondType } from 'molstar/lib/mol-model/structure/model/types';
+import { BondType, ElementSymbol } from 'molstar/lib/mol-model/structure/model/types';
+import { getElementIdx, MetalsSet } from 'molstar/lib/mol-model/structure/structure/unit/bonds/common';
 import { ComponentBond } from 'molstar/lib/mol-model-formats/structure/property/bonds/chem_comp';
-import { isMetal } from 'molstar/lib/mol-model/structure/model/properties/atomic/types';
 import { Interval, OrderedSet, SortedArray } from 'molstar/lib/mol-data/int';
 import { EmptyLoci, Loci } from 'molstar/lib/mol-model/loci';
 import { MeshBuilder } from 'molstar/lib/mol-geo/geometry/mesh/mesh-builder';
@@ -35,6 +35,8 @@ import { Representation, RepresentationContext, RepresentationParamsGetter } fro
  *   otherwise the pyramid with the metal as apex (e.g. trigonal pyramidal)
  * - other ligands: convex hull of the ligands if it encloses the metal (polyhedron), otherwise the convex hull of
  *   the metal and the ligands, e.g. when ligands are missing from the model
+ * - hapto ligands (3+ ligand atoms bonded to each other, e.g. Cp rings): a cone each, with the metal as apex, while the
+ *   remaining ligands follow the rules above (e.g. sandwich: hourglass, piano stool: cone + pyramid of the legs)
  */
 
 export type MetalSite = {
@@ -42,6 +44,8 @@ export type MetalSite = {
     /** index into `unit.elements` */
     index: StructureElement.UnitIndex
     ligands: StructureElement.Location[]
+    /** pairs of indices into `ligands` of atoms of the same residue covalently bonded to each other (hapto ligands) */
+    ligandBonds: [number, number][]
 }
 
 /**
@@ -57,10 +61,18 @@ function isComputedCoordinationBond(flag: BondType.Flag) {
     return BondType.is(flag, BondType.Flag.MetallicCoordination) && BondType.is(flag, BondType.Flag.Computed);
 }
 
+/**
+ * Metals as in Mol*'s bond computation, which flags their bonds as metal coordination. Unlike `isMetal`, includes
+ * Al (e.g. AlF4 in 6K7K).
+ */
+export function isCoordinationMetal(symbol: ElementSymbol) {
+    return MetalsSet.has(getElementIdx(symbol));
+}
+
 /** Ligand atoms are non-hydrogen, non-metal atoms: metal-metal bonds (e.g. Cu-Cu in CUA) are not coordination. */
 function isLigandAtom(unit: Unit.Atomic, index: StructureElement.UnitIndex) {
     const symbol = unit.model.atomicHierarchy.atoms.type_symbol.value(unit.elements[index]);
-    return symbol !== 'H' && !isMetal(symbol);
+    return symbol !== 'H' && !isCoordinationMetal(symbol);
 }
 
 /** True if the file has no `chem_comp_bond` entries for the component of the given atom. */
@@ -102,6 +114,50 @@ function getLigands(structure: Structure, unit: Unit.Atomic, index: StructureEle
 }
 
 /**
+ * Ligands of a single conformer: the metal's alternate location, or if it has none, the first one among the ligands
+ * (e.g. 'A'). Ligands without alternate location are kept. Otherwise both positions of a ligand atom with
+ * alternate locations (e.g. a Cys SG) would be vertices of the geometry.
+ */
+function selectAltLoc(unit: Unit.Atomic, index: StructureElement.UnitIndex, ligands: StructureElement.Location[]) {
+    const altId = (u: Unit, e: StructureElement.Location['element']) => (u as Unit.Atomic).model.atomicHierarchy.atoms.label_alt_id.value(e);
+    let alt = altId(unit, unit.elements[index]);
+    if (!alt) {
+        for (const l of ligands) {
+            const a = altId(l.unit, l.element);
+            if (a && (!alt || a < alt)) alt = a;
+        }
+    }
+    if (!alt) return ligands;
+    return ligands.filter(l => {
+        const a = altId(l.unit, l.element);
+        return !a || a === alt;
+    });
+}
+
+/**
+ * Pairs of indices into `ligands` of atoms of the same residue covalently bonded to each other according to the file
+ * (`chem_comp_bond`), e.g. the carbons of a Cp ring. Bonds between residues (e.g. `_struct_conn` 'covale' between
+ * two donor atoms) and bonds computed from distances are ignored.
+ */
+function getLigandBonds(ligands: StructureElement.Location[]) {
+    const bonds: [number, number][] = [];
+    const indices = ligands.map(l => SortedArray.indexOf(l.unit.elements, l.element) as StructureElement.UnitIndex);
+    for (let i = 0; i < ligands.length; ++i) {
+        for (let j = i + 1; j < ligands.length; ++j) {
+            const a = ligands[i], b = ligands[j];
+            if (a.unit !== b.unit) continue;
+            const unit = a.unit as Unit.Atomic;
+            if (unit.residueIndex[a.element] !== unit.residueIndex[b.element]) continue;
+            const e = unit.bonds.getDirectedEdgeIndex(indices[i], indices[j]);
+            if (e < 0) continue;
+            const flag = unit.bonds.edgeProps.flags[e];
+            if (BondType.isCovalent(flag) && !BondType.is(flag, BondType.Flag.Computed)) bonds.push([i, j]);
+        }
+    }
+    return bonds;
+}
+
+/**
  * Metal atoms of `subset` (a substructure of `structure`, by default `structure.child`) with `min..max` heavy-atom
  * ligands. Ligands are taken from the whole `structure`, so with a parent structure protein atoms are included.
  */
@@ -113,12 +169,12 @@ export function getMetalSites(structure: Structure, minCoordination: number, max
         const { type_symbol } = unit.model.atomicHierarchy.atoms;
         for (let i = 0, il = u.elements.length; i < il; ++i) {
             const element = u.elements[i];
-            if (!isMetal(type_symbol.value(element))) continue;
+            if (!isCoordinationMetal(type_symbol.value(element))) continue;
             const index = SortedArray.indexOf(unit.elements, element) as StructureElement.UnitIndex;
             if (index < 0) continue;
-            const ligands = getLigands(structure, unit, index);
+            const ligands = selectAltLoc(unit, index, getLigands(structure, unit, index));
             if (ligands.length < minCoordination || ligands.length > maxCoordination) continue;
-            sites.push({ unit, index, ligands });
+            sites.push({ unit, index, ligands, ligandBonds: getLigandBonds(ligands) });
         }
     }
     return sites;
@@ -214,14 +270,36 @@ function distanceOutsideHull(p: Vec3, positions: Vec3[], indices: ArrayLike<numb
     return max;
 }
 
+/** Min number of ligand atoms bonded to each other to form a hapto ligand drawn as a cone (η3 allyl and up). */
+const MinHaptoAtoms = 3;
+
+/**
+ * Ligand atoms grouped by the covalent bonds between them: `hapto` lists groups of `MinHaptoAtoms`+ bonded atoms
+ * (e.g. the 5 C of a Cp ring), `donors` the other atoms, including side-on (η2) pairs, which are drawn as two
+ * vertices of the geometry.
+ */
+function groupLigands(n: number, bonds: [number, number][]) {
+    const parent = Array.from({ length: n }, (_, i) => i);
+    const find = (i: number): number => parent[i] === i ? i : (parent[i] = find(parent[i]));
+    for (const [i, j] of bonds) parent[find(i)] = find(j);
+    const groups = new Map<number, number[]>();
+    for (let i = 0; i < n; ++i) {
+        const root = find(i);
+        if (!groups.has(root)) groups.set(root, []);
+        groups.get(root)!.push(i);
+    }
+    const hapto: number[][] = [], donors: number[] = [];
+    groups.forEach(g => g.length >= MinHaptoAtoms ? hapto.push(g) : donors.push(...g));
+    return { hapto, donors };
+}
+
 /**
  * The metal is a vertex of the geometry unless it lies in the plane of coplanar ligands (e.g. trigonal or square
  * planar) or is enclosed by the polyhedron of the ligands (e.g. tetrahedral, octahedral). Otherwise, e.g. if ligands
  * are missing from the model, it is the apex of a pyramid over the ligands or a vertex of their joint hull.
  */
-function addSite(state: MeshBuilder.State, site: MetalSite) {
-    const metal = position({ unit: site.unit, element: site.unit.elements[site.index] });
-    const ligands = site.ligands.map(position);
+function addDonors(state: MeshBuilder.State, metal: Vec3, ligands: Vec3[]) {
+    if (ligands.length < 2) return;
     if (ligands.length >= 3 && setPlane(ligands)) {
         let coplanar = true;
         for (const l of ligands) {
@@ -245,6 +323,22 @@ function addSite(state: MeshBuilder.State, site: MetalSite) {
     }
     // 2 ligands, or collinear ligands: flat polygon through the metal (nothing if the metal is collinear too)
     addPolygon(state, [metal, ...ligands]);
+}
+
+/**
+ * Hapto ligands (3+ ligand atoms bonded to each other, e.g. Cp or arene rings, allyl) are drawn each as a cone with
+ * the metal as apex, closed by the ligand atoms, so that a sandwich looks like an hourglass.
+ * The remaining donor atoms form the geometry described in `addDonors`, e.g. the legs of a piano stool.
+ */
+function addSite(state: MeshBuilder.State, site: MetalSite) {
+    const metal = position({ unit: site.unit, element: site.unit.elements[site.index] });
+    const ligands = site.ligands.map(position);
+    const { hapto, donors } = groupLigands(ligands.length, site.ligandBonds);
+    for (const group of hapto) {
+        const cone = [metal, ...group.map(i => ligands[i])];
+        if (!addHull(state, cone)) addPolygon(state, cone);
+    }
+    addDonors(state, metal, donors.map(i => ligands[i]));
 }
 
 export const CoordinationGeometryMeshParams = {
