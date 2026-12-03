@@ -21,7 +21,9 @@ import { ElementIndex, Structure, StructureElement, Unit } from 'molstar/lib/mol
 import { OrderedSet, SortedArray } from 'molstar/lib/mol-data/int';
 import { ColorNames } from 'molstar/lib/mol-util/color/names';
 import { Target } from '../selection';
+import { setSubtreeVisibility } from 'molstar/lib/mol-plugin/behavior/static/state';
 import { CoordinationGeometryParams, getMetalSites, isCoordinationMetal } from './representation';
+import { CoordinationDistances3D } from './distances';
 
 /**
  * Metals to show the coordination geometry for:
@@ -146,12 +148,25 @@ export const CoordinationGeometryPreset = StructureRepresentationPresetProvider(
             ? await addCoordinationComponents(plugin, structureCell, metals.data, params, params.showLabels)
             : { components: {}, representations: {} };
 
+        const distances = metals?.data ? await addDistancesComponent(plugin, structureCell, params.target) : {};
+
         return {
-            components: { ...base.components, metals, ...coordination.components },
-            representations: { ...base.representations, geometry, ...coordination.representations }
+            components: { ...base.components, metals, ...coordination.components, ...distances.components },
+            representations: { ...base.representations, geometry, ...coordination.representations, ...distances.representations }
         };
     }
 });
+
+/** Distances of the metal bonds, as a separate component hidden by default (toggled in the Components panel). */
+async function addDistancesComponent(plugin: PluginContext, structureCell: StateObjectCell<PluginStateObject.Molecule.Structure>, target?: CoordinationTarget) {
+    const component = await plugin.builders.structure.tryCreateComponentFromExpression(structureCell, metalsExpression(target), 'coordination-distances', { label: 'Metal Bond Distances' });
+    if (!component) return {};
+    const update = plugin.build();
+    const distanceLabels = update.to(component).apply(CoordinationDistances3D, {}, { tags: 'coordination-distances' }).selector;
+    await update.commit({ revertOnError: false });
+    setSubtreeVisibility(plugin.state.data, component.ref, true);
+    return { components: { distances: component }, representations: { distanceLabels } };
+}
 
 /** Coordinating residues as Ball & Stick and, if `showLabels`, labels of metal and coordinating atoms. */
 async function addCoordinationComponents(plugin: PluginContext, structureCell: StateObjectCell<PluginStateObject.Molecule.Structure>, metals: Structure, params: StructureRepresentationPresetProvider.CommonParams, showLabels: boolean) {

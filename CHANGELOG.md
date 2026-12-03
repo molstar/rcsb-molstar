@@ -6,6 +6,7 @@
 ### API
 - `coordination-geometry` preset kind: coordination geometry of metal atoms of ligands and ions, for `target.labelAsymId` (all metals of that chain) or `target.labelAsymId` + `target.labelAtomId` (a single metal atom); loads the first assembly containing the chain, focuses the target, shows coordinating residues (residues donating coordinating atoms) as Ball & Stick, labels metals and coordinating atoms (`showLabels`); focus surroundings are hidden unless `showSurroundings` is true; sets the selection mode to Atom/Coarse Element
 - 'Coordination Geometry' representation: metal coordination bonds from `struct_conn` and `chem_comp_bond` (one conformer if alternate locations), drawn as a triangle for 2 ligands (metal + ligands), a planar polygon for ligands in a plane with the metal, a polyhedron for ligands around the metal, a pyramid or hull with the metal as vertex otherwise; hapto ligands (3+ bonded atoms of one residue, e.g. Cp or arene rings) as a cone each with the metal as apex (sandwich: hourglass, piano stool: cone + legs); metal-metal bonds excluded; metals as in Mol*'s bond computation (incl. Al)
+- 'Metal Bond Distances' component of the `coordination-geometry` preset, hidden by default: distance labels of the metal bonds drawn by the 'Coordination Geometry' representation
 
 ## [2.15.2] - 2026-11-04
 ### Bug fixes
