@@ -59,6 +59,11 @@ and navigate to `build/dist/viewer/`
     npm version 1.X.0 # provide valid semver string
     npm publish
 
+`npm version` reinstalls dependencies from `package-lock.json` (`npm ci`), lints and rebuilds before the version bump
+is committed, so the published bundle contains exactly the locked Mol* version. Don't publish a build made any other
+way (an older `node_modules` once shipped a stale Mol* in 2.15.2). `npm publish` checks that the installed `molstar`
+satisfies `package.json`.
+
 ## Funding
 Funding sources include but are not limited to:
 * [RCSB PDB](https://www.rcsb.org) funding by a grant [DBI-1338415; PI: SK Burley] from the NSF, the NIH, and the US DoE

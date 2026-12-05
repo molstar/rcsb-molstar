@@ -22,9 +22,10 @@
         "watch-extra": "cpx \"src/**/*.{scss,html,ico}\" build/src/ --watch",
         "watch-webpack": "webpack -w --mode development --stats minimal",
         "serve": "http-server -p 1335",
-        "preversion": "npm run test",
+        "preversion": "npm ci && npm run test",
         "version": "npm run build",
         "postversion": "git push && git push --tags",
+        "prepublishOnly": "npm ls molstar",
         "publish-app": "npm publish"
     },
     "publishConfig": {
