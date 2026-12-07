@@ -54,8 +54,9 @@
             const _loadPdbIds = getQueryParam('loadPdbIds')
             const loadPdbIds = _loadPdbIds && JSON.parse(_loadPdbIds)
 
-            // create an instance of the plugin
-            const viewer = new rcsbMolstar.Viewer('viewer', {
+            // create an instance of the plugin; `viewer` is set once it is ready, then the menu below (which uses it) is enabled
+            let viewer;
+            rcsbMolstar.Viewer.create('viewer', {
                 showImportControls: !pdbId,
                 showSessionControls: !pdbId,
                 layoutShowLog: !pdbId,
@@ -65,14 +66,18 @@
                 detachedFromSierra: true, // needed when running without sierra
                 pickingAlphaThreshold: 0.2,
                 manualReset: true
-            })
+            }).then(v => {
+                viewer = v;
 
-            // load pdbId or url
-            if (pdbId) viewer.loadPdbId(pdbId, config)
-            else if (loadPdbIds) viewer.loadPdbIds(loadPdbIds);
-            else if (url) viewer.loadStructureFromUrl(url, config)
+                // load pdbId or url
+                if (pdbId) viewer.loadPdbId(pdbId, config)
+                else if (loadPdbIds) viewer.loadPdbIds(loadPdbIds);
+                else if (url) viewer.loadStructureFromUrl(url, config)
+
+                document.getElementById('menu').inert = false;
+            }).catch(e => console.error('Failed to create viewer', e))
         </script>
-        <div id="menu">
+        <div id="menu" inert>
             <h2> RCSB PDB Mol* Viewer - Test Page</h2>
             <label for="examples">Examples</label>
             <select id="examples" onchange="loadExample(parseInt(this.value))">

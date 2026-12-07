@@ -229,6 +229,24 @@ export class Viewer {
     private prevExpanded: boolean;
     private selectionRefs = new Map();
 
+    /**
+     * Resolves once the viewer is fully set up: plugin initialized, UI rendered, WebGL canvas created and all
+     * customizations applied. Rejects if setup fails (e.g., WebGL unavailable). {@link Viewer.create} awaits it for you.
+     */
+    readonly ready: Promise<void>;
+
+    /** Creates a viewer and resolves once it is {@link Viewer.ready}, so the returned instance is safe to use right away. */
+    static async create(elementOrId: string | HTMLElement, props: Partial<ViewerProps> = {}): Promise<Viewer> {
+        // `new this` (not `new Viewer`) so subclasses and wrapped constructors get their own instances
+        const viewer = new this(elementOrId, props);
+        await viewer.ready;
+        return viewer;
+    }
+
+    /**
+     * @deprecated Use `await Viewer.create(...)` instead, or `await viewer.ready` before using the instance.
+     * The constructor becomes private in the next major version.
+     */
     constructor(elementOrId: string | HTMLElement, props: Partial<ViewerProps> = {}) {
         const element = typeof elementOrId === 'string' ? document.getElementById(elementOrId)! : elementOrId;
         if (!element) throw new Error(`Could not get element with id '${elementOrId}'`);
@@ -330,41 +348,47 @@ export class Viewer {
             detachedFromSierra: o.detachedFromSierra
         };
 
-        this._plugin.init()
-            .then(async () => {
-                // hide 'Membrane Orientation' preset from UI - has to happen 'before' react render, apparently
-                // the corresponding behavior must be registered either way, because the 3d-view uses it (even without appearing in the UI)
-                if (!o.showMembraneOrientationPreset) {
-                    this._plugin.builders.structure.representation.unregisterPreset(MembraneOrientationPreset);
-                    this._plugin.representation.structure.registry.remove(MembraneOrientationRepresentationProvider);
-                }
-                // normally, this would be part of CustomStructureControls -- we want to manage its collapsed state individually though
-                this._plugin.customStructureControls.delete(AssemblySymmetryData.Tag.Representation);
+        this.ready = this.initialize(element, o);
+    }
 
-                await this.setFocusExcludeBondTypes(o.focusExcludeBondTypes);
+    private async initialize(element: HTMLElement, o: typeof DefaultViewerProps) {
+        await this._plugin.init();
 
-                const root = createRoot(element);
-                root.render(React.createElement(Plugin, { plugin: this._plugin }));
+        // hide 'Membrane Orientation' preset from UI - has to happen 'before' react render, apparently
+        // the corresponding behavior must be registered either way, because the 3d-view uses it (even without appearing in the UI)
+        if (!o.showMembraneOrientationPreset) {
+            this._plugin.builders.structure.representation.unregisterPreset(MembraneOrientationPreset);
+            this._plugin.representation.structure.registry.remove(MembraneOrientationRepresentationProvider);
+        }
+        // normally, this would be part of CustomStructureControls -- we want to manage its collapsed state individually though
+        this._plugin.customStructureControls.delete(AssemblySymmetryData.Tag.Representation);
 
-                this._plugin.representation.structure.themes.colorThemeRegistry.add(SuperposeColorThemeProvider);
-                if (o.showNakbColorTheme) this._plugin.representation.structure.themes.colorThemeRegistry.add(NakbColorThemeProvider);
+        await this.setFocusExcludeBondTypes(o.focusExcludeBondTypes);
 
-                if (o.showWelcomeToast) {
-                    await PluginCommands.Toast.Show(this._plugin, {
-                        title: 'Welcome',
-                        message: `RCSB PDB Mol* Viewer ${RCSB_MOLSTAR_VERSION} [${BUILD_DATE.toLocaleString()}]`,
-                        key: 'toast-welcome',
-                        timeoutMs: 5000
-                    });
-                }
+        const root = createRoot(element);
+        root.render(React.createElement(Plugin, { plugin: this._plugin }));
 
-                this.prevExpanded = this._plugin.layout.state.isExpanded;
-                this._plugin.layout.events.updated.subscribe(() => this.toggleControls());
+        this._plugin.representation.structure.themes.colorThemeRegistry.add(SuperposeColorThemeProvider);
+        if (o.showNakbColorTheme) this._plugin.representation.structure.themes.colorThemeRegistry.add(NakbColorThemeProvider);
 
-                if (o.behaviorSelectionModeActive) {
-                    this._plugin.behaviors.interaction.selectionMode.next(true);
-                }
+        if (o.showWelcomeToast) {
+            await PluginCommands.Toast.Show(this._plugin, {
+                title: 'Welcome',
+                message: `RCSB PDB Mol* Viewer ${RCSB_MOLSTAR_VERSION} [${BUILD_DATE.toLocaleString()}]`,
+                key: 'toast-welcome',
+                timeoutMs: 5000
             });
+        }
+
+        this.prevExpanded = this._plugin.layout.state.isExpanded;
+        this._plugin.layout.events.updated.subscribe(() => this.toggleControls());
+
+        if (o.behaviorSelectionModeActive) {
+            this._plugin.behaviors.interaction.selectionMode.next(true);
+        }
+
+        // the WebGL canvas is created once React mounts the viewport; structures loaded before it exists never reach the scene
+        await this._plugin.canvas3dInitialized;
     }
 
     get plugin() {
@@ -379,16 +403,8 @@ export class Viewer {
         return this._plugin.customState as ViewerState;
     }
 
-    /**
-     * Resolves once the WebGL canvas exists. Structures loaded before that never reach the scene (blank viewer),
-     * which callers could hit by loading right after the constructor returns. Rejects if WebGL initialization fails.
-     */
-    private whenCanvasReady() {
-        return this._plugin.canvas3dInitialized;
-    }
-
     async loadPdbId<P, S>(pdbId: string, config?: { props?: PresetProps; matrix?: Mat4; reprProvider?: TrajectoryHierarchyPresetProvider<P, S>, params?: P }) {
-        await this.whenCanvasReady();
+        await this.ready; // TODO next major: remove once the constructor is private (callers then always get a ready instance)
         for (const provider of this.modelUrlProviders) {
             try {
                 const p = provider(pdbId);
@@ -409,7 +425,7 @@ export class Viewer {
     }
 
     async loadStructureFromUrl<P, S>(url: string, format: BuiltInTrajectoryFormat, isBinary: boolean, config?: {props?: PresetProps & { dataLabel?: string }; matrix?: Mat4; reprProvider?: TrajectoryHierarchyPresetProvider<P, S>, params?: P}) {
-        await this.whenCanvasReady();
+        await this.ready; // TODO next major: remove once the constructor is private (callers then always get a ready instance)
         try {
             return await this.customState.modelLoader.load({ fileOrUrl: url, format, isBinary }, config?.props, config?.matrix, config?.reprProvider, config?.params);
         } catch (e) {
@@ -419,12 +435,12 @@ export class Viewer {
     }
 
     async loadSnapshotFromUrl(url: string, type: PluginState.SnapshotType) {
-        await this.whenCanvasReady();
+        await this.ready; // TODO next major: remove once the constructor is private (callers then always get a ready instance)
         return PluginCommands.State.Snapshots.OpenUrl(this._plugin, { url, type });
     }
 
     async loadStructureFromData<P, S>(data: string | number[], format: BuiltInTrajectoryFormat, isBinary: boolean, config?: {props?: PresetProps & { dataLabel?: string }; matrix?: Mat4; reprProvider?: TrajectoryHierarchyPresetProvider<P, S>, params?: P}) {
-        await this.whenCanvasReady();
+        await this.ready; // TODO next major: remove once the constructor is private (callers then always get a ready instance)
         return this.customState.modelLoader.parse({ data, format, isBinary }, config?.props, config?.matrix, config?.reprProvider, config?.params);
     }
 
@@ -916,6 +932,20 @@ export class LigandViewer {
     private readonly modelUrlProviders: ModelUrlProvider[];
     private prevExpanded: boolean;
 
+    /** Resolves once the viewer is fully set up and its WebGL canvas exists; see {@link Viewer.ready}. */
+    readonly ready: Promise<void>;
+
+    /** Creates a ligand viewer and resolves once it is {@link LigandViewer.ready}. */
+    static async create(elementOrId: string | HTMLElement, props: Partial<LigandViewerProps> = {}): Promise<LigandViewer> {
+        const viewer = new this(elementOrId, props);
+        await viewer.ready;
+        return viewer;
+    }
+
+    /**
+     * @deprecated Use `await LigandViewer.create(...)` instead, or `await viewer.ready` before using the instance.
+     * The constructor becomes private in the next major version.
+     */
     constructor(elementOrId: string | HTMLElement, props: Partial<LigandViewerProps> = {}) {
         const element = typeof elementOrId === 'string' ? document.getElementById(elementOrId)! : elementOrId;
         if (!element) throw new Error(`Could not get element with id '${elementOrId}'`);
@@ -1004,30 +1034,36 @@ export class LigandViewer {
             aromaticBonds: o.aromaticBonds,
         };
 
-        this._plugin.init()
-            .then(async () => {
-                const root = createRoot(element);
-                root.render(React.createElement(Plugin, { plugin: this._plugin }));
+        this.ready = this.initialize(element, o);
+    }
 
-                if (o.showWelcomeToast) {
-                    await PluginCommands.Toast.Show(this._plugin, {
-                        title: 'Welcome',
-                        message: `RCSB PDB Mol* Ligand Viewer ${RCSB_MOLSTAR_VERSION} [${BUILD_DATE.toLocaleString()}]`,
-                        key: 'toast-welcome',
-                        timeoutMs: 5000
-                    });
-                }
+    private async initialize(element: HTMLElement, o: typeof DefaultLigandViewerProps) {
+        await this._plugin.init();
 
-                // allow picking of individual atoms
-                this._plugin.managers.interactivity.setProps({ granularity: 'element' });
+        const root = createRoot(element);
+        root.render(React.createElement(Plugin, { plugin: this._plugin }));
 
-                // custom tooltips that only include atom names
-                this._plugin.managers.lociLabels.clearProviders();
-                this._plugin.managers.lociLabels.addProvider({ label: loci => lociLabel(loci, { condensed: true }) });
-
-                this.prevExpanded = this._plugin.layout.state.isExpanded;
-                this._plugin.layout.events.updated.subscribe(() => this.toggleControls());
+        if (o.showWelcomeToast) {
+            await PluginCommands.Toast.Show(this._plugin, {
+                title: 'Welcome',
+                message: `RCSB PDB Mol* Ligand Viewer ${RCSB_MOLSTAR_VERSION} [${BUILD_DATE.toLocaleString()}]`,
+                key: 'toast-welcome',
+                timeoutMs: 5000
             });
+        }
+
+        // allow picking of individual atoms
+        this._plugin.managers.interactivity.setProps({ granularity: 'element' });
+
+        // custom tooltips that only include atom names
+        this._plugin.managers.lociLabels.clearProviders();
+        this._plugin.managers.lociLabels.addProvider({ label: loci => lociLabel(loci, { condensed: true }) });
+
+        this.prevExpanded = this._plugin.layout.state.isExpanded;
+        this._plugin.layout.events.updated.subscribe(() => this.toggleControls());
+
+        // the WebGL canvas is created once React mounts the viewport; structures loaded before it exists never reach the scene
+        await this._plugin.canvas3dInitialized;
     }
 
     private get customState() {
@@ -1056,13 +1092,8 @@ export class LigandViewer {
         return this._plugin;
     }
 
-    /** Resolves once the WebGL canvas exists; see {@link Viewer} for why loads must wait for it. */
-    private whenCanvasReady() {
-        return this._plugin.canvas3dInitialized;
-    }
-
     async loadLigandId(id: string) {
-        await this.whenCanvasReady();
+        await this.ready; // TODO next major: remove once the constructor is private (callers then always get a ready instance)
         for (const provider of this.modelUrlProviders) {
             try {
                 const p = provider(id);

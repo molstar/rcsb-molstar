@@ -39,13 +39,17 @@
 <body>
 <div id="viewer"></div>
 <script>
-    // create an instance of the plugin
-    const viewer = new rcsbMolstar.LigandViewer('viewer', {
+    // create an instance of the plugin; `viewer` is set once it is ready, then the menu below (which uses it) is enabled
+    let viewer;
+    rcsbMolstar.LigandViewer.create('viewer', {
         layoutShowLog: true,
         layoutShowControls: true,
-    })
+    }).then(v => {
+        viewer = v;
+        document.getElementById('menu').inert = false;
+    }).catch(e => console.error('Failed to create viewer', e))
 </script>
-<div id="menu">
+<div id="menu" inert>
     <h2> RCSB PDB Mol* Viewer - Ligand Test Page</h2>
     <label for="examples">Examples</label>
     <select id="examples" onchange="loadExample(parseInt(this.value))">

@@ -2,11 +2,15 @@
 
 [Semantic Versioning](https://semver.org/)
 
-## [2.15.3] - 2026-12-01
+## [Unreleased]
 ### Bug fixes
-- `Viewer` & `LigandViewer` load methods wait for the WebGL canvas to be initialized; structures loaded right after construction were silently dropped (blank viewer, intermittent in Safari 26/Firefox)
+- Structures loaded right after creating a `Viewer` or `LigandViewer` were silently dropped (blank viewer, intermittent in Safari 26/Firefox) because setup, including the WebGL canvas, was not finished yet
 ### API
+- `Viewer.create()` & `LigandViewer.create()`: async factories that resolve once the viewer is fully set up
+- `Viewer.ready` & `LigandViewer.ready`: promise that resolves once setup is complete (rejects if it fails, e.g., no WebGL)
 - `LigandViewer.plugin` getter
+### Deprecated
+- `new Viewer(...)` & `new LigandViewer(...)`: use `await Viewer.create(...)` (or `await viewer.ready`); the constructors become private in the next major version
 
 ## [2.15.2] - 2026-11-04
 ### Bug fixes
