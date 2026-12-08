@@ -2,7 +2,7 @@
 
 [Semantic Versioning](https://semver.org/)
 
-## [Unreleased]
+## [3.0.0] - 2027-12-08
 ### Bug fixes
 - Structures loaded right after creating a `Viewer` or `LigandViewer` were silently dropped (blank viewer, intermittent in Safari 26/Firefox) because setup, including the WebGL canvas, was not finished yet
 ### Breaking Changes
