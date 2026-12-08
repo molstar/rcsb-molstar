@@ -229,7 +229,23 @@ export class Viewer {
     private prevExpanded: boolean;
     private selectionRefs = new Map();
 
-    constructor(elementOrId: string | HTMLElement, props: Partial<ViewerProps> = {}) {
+    /**
+     * Resolves once the viewer is fully set up: plugin initialized, UI rendered, WebGL canvas created and all
+     * customizations applied. Rejects if setup fails (e.g., WebGL unavailable).
+     */
+    private readonly ready: Promise<void>;
+
+    /**
+     * Creates a viewer and resolves once it is fully set up, so the returned instance is safe to use right away.
+     * Rejects if setup fails (e.g., WebGL unavailable).
+     */
+    static async create(elementOrId: string | HTMLElement, props: Partial<ViewerProps> = {}): Promise<Viewer> {
+        const viewer = new Viewer(elementOrId, props);
+        await viewer.ready;
+        return viewer;
+    }
+
+    private constructor(elementOrId: string | HTMLElement, props: Partial<ViewerProps> = {}) {
         const element = typeof elementOrId === 'string' ? document.getElementById(elementOrId)! : elementOrId;
         if (!element) throw new Error(`Could not get element with id '${elementOrId}'`);
 
@@ -330,41 +346,47 @@ export class Viewer {
             detachedFromSierra: o.detachedFromSierra
         };
 
-        this._plugin.init()
-            .then(async () => {
-                // hide 'Membrane Orientation' preset from UI - has to happen 'before' react render, apparently
-                // the corresponding behavior must be registered either way, because the 3d-view uses it (even without appearing in the UI)
-                if (!o.showMembraneOrientationPreset) {
-                    this._plugin.builders.structure.representation.unregisterPreset(MembraneOrientationPreset);
-                    this._plugin.representation.structure.registry.remove(MembraneOrientationRepresentationProvider);
-                }
-                // normally, this would be part of CustomStructureControls -- we want to manage its collapsed state individually though
-                this._plugin.customStructureControls.delete(AssemblySymmetryData.Tag.Representation);
+        this.ready = this.initialize(element, o);
+    }
 
-                await this.setFocusExcludeBondTypes(o.focusExcludeBondTypes);
+    private async initialize(element: HTMLElement, o: typeof DefaultViewerProps) {
+        await this._plugin.init();
 
-                const root = createRoot(element);
-                root.render(React.createElement(Plugin, { plugin: this._plugin }));
+        // hide 'Membrane Orientation' preset from UI - has to happen 'before' react render, apparently
+        // the corresponding behavior must be registered either way, because the 3d-view uses it (even without appearing in the UI)
+        if (!o.showMembraneOrientationPreset) {
+            this._plugin.builders.structure.representation.unregisterPreset(MembraneOrientationPreset);
+            this._plugin.representation.structure.registry.remove(MembraneOrientationRepresentationProvider);
+        }
+        // normally, this would be part of CustomStructureControls -- we want to manage its collapsed state individually though
+        this._plugin.customStructureControls.delete(AssemblySymmetryData.Tag.Representation);
 
-                this._plugin.representation.structure.themes.colorThemeRegistry.add(SuperposeColorThemeProvider);
-                if (o.showNakbColorTheme) this._plugin.representation.structure.themes.colorThemeRegistry.add(NakbColorThemeProvider);
+        await this.setFocusExcludeBondTypes(o.focusExcludeBondTypes);
 
-                if (o.showWelcomeToast) {
-                    await PluginCommands.Toast.Show(this._plugin, {
-                        title: 'Welcome',
-                        message: `RCSB PDB Mol* Viewer ${RCSB_MOLSTAR_VERSION} [${BUILD_DATE.toLocaleString()}]`,
-                        key: 'toast-welcome',
-                        timeoutMs: 5000
-                    });
-                }
+        const root = createRoot(element);
+        root.render(React.createElement(Plugin, { plugin: this._plugin }));
 
-                this.prevExpanded = this._plugin.layout.state.isExpanded;
-                this._plugin.layout.events.updated.subscribe(() => this.toggleControls());
+        this._plugin.representation.structure.themes.colorThemeRegistry.add(SuperposeColorThemeProvider);
+        if (o.showNakbColorTheme) this._plugin.representation.structure.themes.colorThemeRegistry.add(NakbColorThemeProvider);
 
-                if (o.behaviorSelectionModeActive) {
-                    this._plugin.behaviors.interaction.selectionMode.next(true);
-                }
+        if (o.showWelcomeToast) {
+            await PluginCommands.Toast.Show(this._plugin, {
+                title: 'Welcome',
+                message: `RCSB PDB Mol* Viewer ${RCSB_MOLSTAR_VERSION} [${BUILD_DATE.toLocaleString()}]`,
+                key: 'toast-welcome',
+                timeoutMs: 5000
             });
+        }
+
+        this.prevExpanded = this._plugin.layout.state.isExpanded;
+        this._plugin.layout.events.updated.subscribe(() => this.toggleControls());
+
+        if (o.behaviorSelectionModeActive) {
+            this._plugin.behaviors.interaction.selectionMode.next(true);
+        }
+
+        // the WebGL canvas is created once React mounts the viewport; structures loaded before it exists never reach the scene
+        await this._plugin.canvas3dInitialized;
     }
 
     get plugin() {
@@ -904,7 +926,20 @@ export class LigandViewer {
     private readonly modelUrlProviders: ModelUrlProvider[];
     private prevExpanded: boolean;
 
-    constructor(elementOrId: string | HTMLElement, props: Partial<LigandViewerProps> = {}) {
+    /** Resolves once the viewer is fully set up and its WebGL canvas exists. Rejects if setup fails. */
+    private readonly ready: Promise<void>;
+
+    /**
+     * Creates a ligand viewer and resolves once it is fully set up, so the returned instance is safe to use right away.
+     * Rejects if setup fails (e.g., WebGL unavailable).
+     */
+    static async create(elementOrId: string | HTMLElement, props: Partial<LigandViewerProps> = {}): Promise<LigandViewer> {
+        const viewer = new LigandViewer(elementOrId, props);
+        await viewer.ready;
+        return viewer;
+    }
+
+    private constructor(elementOrId: string | HTMLElement, props: Partial<LigandViewerProps> = {}) {
         const element = typeof elementOrId === 'string' ? document.getElementById(elementOrId)! : elementOrId;
         if (!element) throw new Error(`Could not get element with id '${elementOrId}'`);
 
@@ -992,30 +1027,36 @@ export class LigandViewer {
             aromaticBonds: o.aromaticBonds,
         };
 
-        this._plugin.init()
-            .then(async () => {
-                const root = createRoot(element);
-                root.render(React.createElement(Plugin, { plugin: this._plugin }));
+        this.ready = this.initialize(element, o);
+    }
 
-                if (o.showWelcomeToast) {
-                    await PluginCommands.Toast.Show(this._plugin, {
-                        title: 'Welcome',
-                        message: `RCSB PDB Mol* Ligand Viewer ${RCSB_MOLSTAR_VERSION} [${BUILD_DATE.toLocaleString()}]`,
-                        key: 'toast-welcome',
-                        timeoutMs: 5000
-                    });
-                }
+    private async initialize(element: HTMLElement, o: typeof DefaultLigandViewerProps) {
+        await this._plugin.init();
 
-                // allow picking of individual atoms
-                this._plugin.managers.interactivity.setProps({ granularity: 'element' });
+        const root = createRoot(element);
+        root.render(React.createElement(Plugin, { plugin: this._plugin }));
 
-                // custom tooltips that only include atom names
-                this._plugin.managers.lociLabels.clearProviders();
-                this._plugin.managers.lociLabels.addProvider({ label: loci => lociLabel(loci, { condensed: true }) });
-
-                this.prevExpanded = this._plugin.layout.state.isExpanded;
-                this._plugin.layout.events.updated.subscribe(() => this.toggleControls());
+        if (o.showWelcomeToast) {
+            await PluginCommands.Toast.Show(this._plugin, {
+                title: 'Welcome',
+                message: `RCSB PDB Mol* Ligand Viewer ${RCSB_MOLSTAR_VERSION} [${BUILD_DATE.toLocaleString()}]`,
+                key: 'toast-welcome',
+                timeoutMs: 5000
             });
+        }
+
+        // allow picking of individual atoms
+        this._plugin.managers.interactivity.setProps({ granularity: 'element' });
+
+        // custom tooltips that only include atom names
+        this._plugin.managers.lociLabels.clearProviders();
+        this._plugin.managers.lociLabels.addProvider({ label: loci => lociLabel(loci, { condensed: true }) });
+
+        this.prevExpanded = this._plugin.layout.state.isExpanded;
+        this._plugin.layout.events.updated.subscribe(() => this.toggleControls());
+
+        // the WebGL canvas is created once React mounts the viewport; structures loaded before it exists never reach the scene
+        await this._plugin.canvas3dInitialized;
     }
 
     private get customState() {
@@ -1038,6 +1079,10 @@ export class LigandViewer {
     clear() {
         const state = this._plugin.state.data;
         return PluginCommands.State.RemoveObject(this._plugin, { state, ref: state.tree.root.ref });
+    }
+
+    get plugin() {
+        return this._plugin;
     }
 
     async loadLigandId(id: string) {

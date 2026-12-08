@@ -2,6 +2,14 @@
 
 [Semantic Versioning](https://semver.org/)
 
+## [Unreleased]
+### Bug fixes
+- Structures loaded right after creating a `Viewer` or `LigandViewer` were silently dropped (blank viewer, intermittent in Safari 26/Firefox) because setup, including the WebGL canvas, was not finished yet
+### Breaking Changes
+- `Viewer` & `LigandViewer` constructors are private: create viewers with `await Viewer.create(...)` / `await LigandViewer.create(...)`, which resolve once the viewer is fully set up (and reject if setup fails, e.g., no WebGL)
+### API
+- `LigandViewer.plugin` getter
+
 ## [2.15.2] - 2026-11-04
 ### Bug fixes
 - Focus representation: show metal coordination bonds in ball & stick (e.g., Fe-S bonds within SF4 clusters)
