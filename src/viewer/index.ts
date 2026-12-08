@@ -231,23 +231,21 @@ export class Viewer {
 
     /**
      * Resolves once the viewer is fully set up: plugin initialized, UI rendered, WebGL canvas created and all
-     * customizations applied. Rejects if setup fails (e.g., WebGL unavailable). {@link Viewer.create} awaits it for you.
+     * customizations applied. Rejects if setup fails (e.g., WebGL unavailable).
      */
-    readonly ready: Promise<void>;
+    private readonly ready: Promise<void>;
 
-    /** Creates a viewer and resolves once it is {@link Viewer.ready}, so the returned instance is safe to use right away. */
+    /**
+     * Creates a viewer and resolves once it is fully set up, so the returned instance is safe to use right away.
+     * Rejects if setup fails (e.g., WebGL unavailable).
+     */
     static async create(elementOrId: string | HTMLElement, props: Partial<ViewerProps> = {}): Promise<Viewer> {
-        // `new this` (not `new Viewer`) so subclasses and wrapped constructors get their own instances
-        const viewer = new this(elementOrId, props);
+        const viewer = new Viewer(elementOrId, props);
         await viewer.ready;
         return viewer;
     }
 
-    /**
-     * @deprecated Use `await Viewer.create(...)` instead, or `await viewer.ready` before using the instance.
-     * The constructor becomes private in the next major version.
-     */
-    constructor(elementOrId: string | HTMLElement, props: Partial<ViewerProps> = {}) {
+    private constructor(elementOrId: string | HTMLElement, props: Partial<ViewerProps> = {}) {
         const element = typeof elementOrId === 'string' ? document.getElementById(elementOrId)! : elementOrId;
         if (!element) throw new Error(`Could not get element with id '${elementOrId}'`);
 
@@ -404,7 +402,6 @@ export class Viewer {
     }
 
     async loadPdbId<P, S>(pdbId: string, config?: { props?: PresetProps; matrix?: Mat4; reprProvider?: TrajectoryHierarchyPresetProvider<P, S>, params?: P }) {
-        await this.ready; // TODO next major: remove once the constructor is private (callers then always get a ready instance)
         for (const provider of this.modelUrlProviders) {
             try {
                 const p = provider(pdbId);
@@ -425,7 +422,6 @@ export class Viewer {
     }
 
     async loadStructureFromUrl<P, S>(url: string, format: BuiltInTrajectoryFormat, isBinary: boolean, config?: {props?: PresetProps & { dataLabel?: string }; matrix?: Mat4; reprProvider?: TrajectoryHierarchyPresetProvider<P, S>, params?: P}) {
-        await this.ready; // TODO next major: remove once the constructor is private (callers then always get a ready instance)
         try {
             return await this.customState.modelLoader.load({ fileOrUrl: url, format, isBinary }, config?.props, config?.matrix, config?.reprProvider, config?.params);
         } catch (e) {
@@ -434,13 +430,11 @@ export class Viewer {
         }
     }
 
-    async loadSnapshotFromUrl(url: string, type: PluginState.SnapshotType) {
-        await this.ready; // TODO next major: remove once the constructor is private (callers then always get a ready instance)
+    loadSnapshotFromUrl(url: string, type: PluginState.SnapshotType) {
         return PluginCommands.State.Snapshots.OpenUrl(this._plugin, { url, type });
     }
 
-    async loadStructureFromData<P, S>(data: string | number[], format: BuiltInTrajectoryFormat, isBinary: boolean, config?: {props?: PresetProps & { dataLabel?: string }; matrix?: Mat4; reprProvider?: TrajectoryHierarchyPresetProvider<P, S>, params?: P}) {
-        await this.ready; // TODO next major: remove once the constructor is private (callers then always get a ready instance)
+    loadStructureFromData<P, S>(data: string | number[], format: BuiltInTrajectoryFormat, isBinary: boolean, config?: {props?: PresetProps & { dataLabel?: string }; matrix?: Mat4; reprProvider?: TrajectoryHierarchyPresetProvider<P, S>, params?: P}) {
         return this.customState.modelLoader.parse({ data, format, isBinary }, config?.props, config?.matrix, config?.reprProvider, config?.params);
     }
 
@@ -932,21 +926,20 @@ export class LigandViewer {
     private readonly modelUrlProviders: ModelUrlProvider[];
     private prevExpanded: boolean;
 
-    /** Resolves once the viewer is fully set up and its WebGL canvas exists; see {@link Viewer.ready}. */
-    readonly ready: Promise<void>;
+    /** Resolves once the viewer is fully set up and its WebGL canvas exists. Rejects if setup fails. */
+    private readonly ready: Promise<void>;
 
-    /** Creates a ligand viewer and resolves once it is {@link LigandViewer.ready}. */
+    /**
+     * Creates a ligand viewer and resolves once it is fully set up, so the returned instance is safe to use right away.
+     * Rejects if setup fails (e.g., WebGL unavailable).
+     */
     static async create(elementOrId: string | HTMLElement, props: Partial<LigandViewerProps> = {}): Promise<LigandViewer> {
-        const viewer = new this(elementOrId, props);
+        const viewer = new LigandViewer(elementOrId, props);
         await viewer.ready;
         return viewer;
     }
 
-    /**
-     * @deprecated Use `await LigandViewer.create(...)` instead, or `await viewer.ready` before using the instance.
-     * The constructor becomes private in the next major version.
-     */
-    constructor(elementOrId: string | HTMLElement, props: Partial<LigandViewerProps> = {}) {
+    private constructor(elementOrId: string | HTMLElement, props: Partial<LigandViewerProps> = {}) {
         const element = typeof elementOrId === 'string' ? document.getElementById(elementOrId)! : elementOrId;
         if (!element) throw new Error(`Could not get element with id '${elementOrId}'`);
 
@@ -1093,7 +1086,6 @@ export class LigandViewer {
     }
 
     async loadLigandId(id: string) {
-        await this.ready; // TODO next major: remove once the constructor is private (callers then always get a ready instance)
         for (const provider of this.modelUrlProviders) {
             try {
                 const p = provider(id);

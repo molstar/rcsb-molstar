@@ -5,12 +5,10 @@
 ## [Unreleased]
 ### Bug fixes
 - Structures loaded right after creating a `Viewer` or `LigandViewer` were silently dropped (blank viewer, intermittent in Safari 26/Firefox) because setup, including the WebGL canvas, was not finished yet
+### Breaking Changes
+- `Viewer` & `LigandViewer` constructors are private: create viewers with `await Viewer.create(...)` / `await LigandViewer.create(...)`, which resolve once the viewer is fully set up (and reject if setup fails, e.g., no WebGL)
 ### API
-- `Viewer.create()` & `LigandViewer.create()`: async factories that resolve once the viewer is fully set up
-- `Viewer.ready` & `LigandViewer.ready`: promise that resolves once setup is complete (rejects if it fails, e.g., no WebGL)
 - `LigandViewer.plugin` getter
-### Deprecated
-- `new Viewer(...)` & `new LigandViewer(...)`: use `await Viewer.create(...)` (or `await viewer.ready`); the constructors become private in the next major version
 
 ## [2.15.2] - 2026-11-04
 ### Bug fixes
