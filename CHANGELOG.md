@@ -2,7 +2,7 @@
 
 [Semantic Versioning](https://semver.org/)
 
-## [Unreleased]
+## [3.1.0] - 2026-12-10
 ### General
 - Experimental Support Confidence (RSCC): statistics are no longer bundled but downloaded when RSCC coloring is requested
 - Experimental Support Confidence (RSCC): resolution is read from the loaded mmCIF (`refine.ls_d_res_high`, X-ray row for joint X-ray/neutron refinements) instead of an additional RCSB Data API request
