@@ -67,7 +67,7 @@ import { exportHierarchy } from 'molstar/lib/extensions/model-export/export';
 import { GeometryExport } from 'molstar/lib/extensions/geo-export';
 import { Mp4Export } from 'molstar/lib/extensions/mp4-export';
 import { PartialCanvas3DProps } from 'molstar/lib/mol-canvas3d/canvas3d';
-import { RSCCScore } from './helpers/rscc/behavior';
+import { RSCCBehavior, RSCCConfig } from './helpers/rscc/behavior';
 import { QScoreBehavior } from './helpers/qscore/behavior';
 import { createRoot } from 'react-dom/client';
 import { AssemblySymmetryData } from 'molstar/lib/extensions/assembly-symmetry/prop';
@@ -97,7 +97,7 @@ export const BUILD_DATE = new Date(BUILD_TIMESTAMP);
 const Extensions = {
     'assembly-symmetry': PluginSpec.Behavior(AssemblySymmetry),
     'rcsb-validation-report': PluginSpec.Behavior(RCSBValidationReport),
-    'rscc': PluginSpec.Behavior(RSCCScore),
+    'rscc': PluginSpec.Behavior(RSCCBehavior),
     'qscore': PluginSpec.Behavior(QScoreBehavior),
     'anvil-membrane-orientation': PluginSpec.Behavior(ANVILMembraneOrientation),
     'ma-quality-assessment': PluginSpec.Behavior(MAQualityAssessment),
@@ -160,6 +160,8 @@ const DefaultViewerProps = {
     behaviorSelectionModeActive: false,
 
     volumeStreamingServer: 'https://maps.rcsb.org/',
+    /** URL of the archive-wide RSCC statistics (JSON) used by the 'Experimental Support Confidence' coloring */
+    rsccThresholdsUrl: RSCCConfig.ThresholdsUrl.defaultValue,
 
     backgroundColor: ColorNames.white,
     manualReset: false, // switch to 'true' for 'motif' preset
@@ -304,6 +306,7 @@ export class Viewer {
                 [PluginConfig.Viewport.ShowAnimation, false],
                 [PluginConfig.Viewport.ShowTrajectoryControls, o.viewportShowTrajectoryControls],
                 [PluginConfig.VolumeStreaming.DefaultServer, o.volumeStreamingServer],
+                [RSCCConfig.ThresholdsUrl, o.rsccThresholdsUrl],
                 [PluginConfig.Download.DefaultPdbProvider, 'rcsb'],
                 [PluginConfig.Download.DefaultEmdbProvider, 'rcsb'],
                 [PluginConfig.Structure.DefaultRepresentationPreset, PresetStructureRepresentations.auto.id],

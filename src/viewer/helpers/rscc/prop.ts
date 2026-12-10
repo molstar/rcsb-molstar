@@ -1,44 +1,53 @@
+/**
+ * Copyright (c) 2022-2026 mol* contributors, licensed under MIT, See LICENSE file for more info.
+ *
+ * @author Sebastian Bittrich <sebastian.bittrich@rcsb.org>
+ */
+
 import { ThemeDataContext } from 'molstar/lib/mol-theme/theme';
-import { GraphQLClient } from 'molstar/lib/mol-util/graphql-client';
-import { SyncRuntimeContext } from 'molstar/lib/mol-task/execution/synchronous';
-import { resolution_gql } from './resolution.gql';
 import { ParamDefinition as PD } from 'molstar/lib/mol-util/param-definition';
-import lookup from './rscc-thresholds.json';
 import { CustomModelProperty } from 'molstar/lib/mol-model-props/common/custom-model-property';
 import { CustomPropertyDescriptor } from 'molstar/lib/mol-model/custom-property';
 import { Model, ResidueIndex } from 'molstar/lib/mol-model/structure/model';
 import { CustomProperty } from 'molstar/lib/mol-model-props/common/custom-property';
 import { PropertyWrapper } from 'molstar/lib/mol-model-props/common/wrapper';
 import { IndexedCustomProperty } from 'molstar/lib/mol-model/structure/model/properties/custom/indexed';
-import { Structure, StructureElement } from 'molstar/lib/mol-model/structure/structure';
-import { Unit } from 'molstar/lib/mol-model/structure/structure';
+import { Structure, StructureElement, Unit } from 'molstar/lib/mol-model/structure/structure';
+import { MmcifFormat } from 'molstar/lib/mol-model-formats/structure/mmcif';
 import { ValidationReport, ValidationReportProvider } from 'molstar/lib/extensions/rcsb/validation-report/prop';
-import { arraySetAdd } from 'molstar/lib/mol-util/array';
+import { RSCCThresholds } from './thresholds';
 
+export const RSCCCategories = ['Very well resolved', 'Well resolved', 'Low confidence', 'Very low confidence'] as const;
+export type RSCCCategory = typeof RSCCCategories[number]
+
+/** `data` is `undefined` if no RSCC values are available for the entry */
 export type RSCC = PropertyWrapper<{
-    score: IndexedCustomProperty.Residue<[number, string]>,
-    category: string[]
-}>
+    score: IndexedCustomProperty.Residue<number>,
+    category: IndexedCustomProperty.Residue<RSCCCategory>,
+    /** categories that occur in the entry */
+    categories: readonly RSCCCategory[]
+} | undefined>
 
 export namespace RSCC {
-    export function getScore(e: StructureElement.Location): [number, string] {
-        if (!Unit.isAtomic(e.unit)) return [-1, 'No Score'];
-        const prop = RSCCProvider.get(e.unit.model).value;
-        if (!prop || !prop.data) return [-1, 'No Score'];
-        const rI = e.unit.residueIndex[e.element];
-        return prop.data.score.has(rI) ? prop.data.score.get(rI)! : [-1, 'No Score'];
+    /** @returns the RSCC value of the residue or `undefined` if there is none */
+    export function getScore(e: StructureElement.Location): number | undefined {
+        if (!Unit.isAtomic(e.unit)) return;
+        return RSCCProvider.get(e.unit.model).value?.data?.score.get(e.unit.residueIndex[e.element]);
     }
 
-    const _emptyArray: string[] = [];
-    export function getCategories(structure?: Structure) {
-        if (!structure || structure.isEmpty) return _emptyArray;
-        const prop = RSCCProvider.get(structure.models[0]).value;
-        if (!prop || !prop.data) return _emptyArray;
-        return prop.data.category;
+    /** @returns the RSCC category of the residue or `undefined` if there is none */
+    export function getCategory(e: StructureElement.Location): RSCCCategory | undefined {
+        if (!Unit.isAtomic(e.unit)) return;
+        return RSCCProvider.get(e.unit.model).value?.data?.category.get(e.unit.residueIndex[e.element]);
+    }
+
+    export function getCategories(structure?: Structure): readonly RSCCCategory[] {
+        if (!structure || structure.isEmpty) return [];
+        return RSCCProvider.get(structure.models[0]).value?.data?.categories ?? [];
     }
 
     export function isApplicable(ctx: ThemeDataContext) {
-        return !!ctx.structure && isApplicableModel(ctx.structure.models[0]);
+        return !!ctx.structure && !ctx.structure.isEmpty && isApplicableModel(ctx.structure.models[0]);
     }
 
     export function isApplicableModel(model: Model) {
@@ -58,57 +67,76 @@ export namespace RSCC {
         return isApplicable(ctx) && !isUnavailable(ctx.structure!.models[0]);
     }
 
-    export async function obtain(ctx: CustomProperty.Context, model: Model, props: RSCCProps): Promise<CustomProperty.Data<any>> {
-        return { value: { info: PropertyWrapper.createInfo(), data: await _obtain(ctx, model, props) } };
+    export function hasData(structure?: Structure) {
+        if (!structure || structure.isEmpty) return false;
+        return !!RSCCProvider.get(structure.models[0]).value?.data;
     }
 
-    async function _obtain(ctx: CustomProperty.Context, model: Model, _props: RSCCProps): Promise<RSCC['data'] | undefined> {
-        const rscc = ValidationReportProvider.get(model)?.value?.rscc;
+    /**
+     * High-resolution limit of the X-ray refinement (`refine.ls_d_res_high`) of the loaded mmCIF.
+     */
+    export function getResolution(model: Model): number | undefined {
+        if (!MmcifFormat.is(model.sourceData)) return;
+        const refine = model.sourceData.data.frame.categories['refine'];
+        const resolution = refine?.getField('ls_d_res_high');
+        if (!refine || !resolution) return;
+
+        let row = 0;
+        const refineId = refine.getField('pdbx_refine_id');
+        if (refineId) {
+            for (let i = 0, il = refine.rowCount; i < il; ++i) {
+                if (refineId.str(i).toUpperCase() === 'X-RAY DIFFRACTION') {
+                    row = i;
+                    break;
+                }
+            }
+        }
+
+        const value = resolution.float(row);
+        return value > 0 ? value : undefined;
+    }
+
+    export async function obtain(ctx: CustomProperty.Context, model: Model, _props: RSCCProps): Promise<CustomProperty.Data<RSCC>> {
+        await ValidationReportProvider.attach(ctx, model);
+        return { value: { info: PropertyWrapper.createInfo(), data: await createData(ctx, model) } };
+    }
+
+    async function createData(ctx: CustomProperty.Context, model: Model): Promise<RSCC['data']> {
+        const rscc = ValidationReportProvider.get(model).value?.rscc;
         if (!rscc || rscc.size === 0) return;
 
-        const resolution = await fetchResolution(ctx, model, DefaultBaseUrl);
-        if (!resolution) return;
+        const resolution = getResolution(model);
+        if (resolution === undefined) return;
 
-        return createSourceMap(model, rscc, resolution);
+        // only downloaded once RSCC values are known to exist, `undefined` if they couldn't be obtained
+        const thresholds = await RSCCThresholds.obtain(ctx);
+        if (!thresholds) return;
+
+        const scores = new Map<ResidueIndex, number>();
+        const categories = new Map<ResidueIndex, RSCCCategory>();
+        const { label_comp_id } = model.atomicHierarchy.atoms;
+        const { offsets } = model.atomicHierarchy.residueAtomSegments;
+        rscc.forEach((score, rI) => {
+            const t = RSCCThresholds.get(thresholds, label_comp_id.value(offsets[rI]), resolution);
+            if (!t) return;
+            scores.set(rI, score);
+            categories.set(rI, toCategory(score, t));
+        });
+        if (scores.size === 0) return;
+
+        const present = new Set(categories.values());
+        return {
+            score: IndexedCustomProperty.fromResidueMap(scores),
+            category: IndexedCustomProperty.fromResidueMap(categories),
+            categories: RSCCCategories.filter(c => present.has(c))
+        };
     }
 
-    function createSourceMap(model: Model, rscc: Map<ResidueIndex, number>, resolution: number): RSCC['data'] {
-        const ret = new Map<ResidueIndex, [number, string]>();
-        const categories: string[] = [];
-        const resolutionBin = Math.floor(resolution * 10);
-
-        const toCategory = (value: number, thresholds: [number, number, number]): 'Very low confidence' | 'Low confidence' | 'Well resolved' | 'Very well resolved' => {
-            if (value > thresholds[0]) return 'Very well resolved';
-            if (value > thresholds[1]) return 'Well resolved';
-            if (value > thresholds[2]) return 'Low confidence';
-            return 'Very low confidence';
-        };
-
-        const offsets = model.atomicHierarchy.residueAtomSegments.offsets;
-        rscc.forEach((v, k) => {
-            const label_comp_id = model.atomicHierarchy.atoms.label_comp_id.value(offsets[k]);
-            const residue: any = lookup[label_comp_id as keyof typeof lookup];
-            if (!residue) return;
-
-            const bin = residue[resolutionBin];
-            let category = 'No score';
-            if (!bin) {
-                // handle 'out-of-range' case
-                const keys = Object.keys(residue);
-                const [min, max] = [+keys[0], +keys[keys.length - 1]];
-                if (resolutionBin < min) category = toCategory(v, residue[keys[0]]);
-                if (resolutionBin > max) category = toCategory(v, residue[keys[keys.length - 1]]);
-            } else {
-                category = toCategory(v, bin);
-            }
-            ret.set(k, [v, category]);
-            arraySetAdd(categories, category);
-        });
-
-        return {
-            score: IndexedCustomProperty.fromResidueMap(ret),
-            category: categories
-        };
+    function toCategory(score: number, t: readonly [number, number, number]): RSCCCategory {
+        if (score > t[0]) return 'Very well resolved';
+        if (score > t[1]) return 'Well resolved';
+        if (score > t[2]) return 'Low confidence';
+        return 'Very low confidence';
     }
 }
 
@@ -117,30 +145,21 @@ export type RSCCParams = typeof RSCCParams
 export type RSCCProps = PD.Values<RSCCParams>
 
 export const RSCCProvider: CustomModelProperty.Provider<RSCCParams, RSCC> = CustomModelProperty.createProvider({
-    label: 'RSCC Score',
+    label: 'RSCC',
     descriptor: CustomPropertyDescriptor({
-        name: 'rscc_score'
+        name: 'rcsb_rscc'
     }),
     type: 'static',
     defaultParams: RSCCParams,
     getParams: () => RSCCParams,
     isApplicable: (data: Model) => RSCC.isApplicableModel(data),
     obtain: async (ctx: CustomProperty.Context, data: Model, props: Partial<RSCCProps>) => {
+        const p = { ...PD.getDefaultValues(RSCCParams), ...props };
         try {
-            await ValidationReportProvider.attach(ctx, data);
+            return await RSCC.obtain(ctx, data, p);
         } catch (e) {
-            console.warn(`Failed to obtain validation report for ${data.entryId}`, e);
+            console.warn(`Failed to obtain RSCC values for ${data.entryId}`, e);
             return { value: { info: PropertyWrapper.createInfo(), data: undefined } };
         }
-
-        const p = { ...PD.getDefaultValues(RSCCParams), ...props };
-        return await RSCC.obtain(ctx, data, p);
     }
 });
-
-const DefaultBaseUrl = 'https://data.rcsb.org/graphql';
-async function fetchResolution(ctx: ThemeDataContext, model: Model, serverUrl: string): Promise<number> {
-    const client = new GraphQLClient(serverUrl, ctx.assetManager);
-    const result = await client.request(SyncRuntimeContext, resolution_gql, { entry_id: model.entryId });
-    return result.data.entry?.rcsb_entry_info?.resolution_combined;
-}

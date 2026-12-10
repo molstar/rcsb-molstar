@@ -2,7 +2,16 @@
 
 [Semantic Versioning](https://semver.org/)
 
-## [3.0.0] - 2027-12-08
+## [Unreleased]
+### General
+- Experimental Support Confidence (RSCC): statistics are no longer bundled but downloaded when RSCC coloring is requested
+- Experimental Support Confidence (RSCC): resolution is read from the loaded mmCIF (`refine.ls_d_res_high`, X-ray row for joint X-ray/neutron refinements) instead of an additional RCSB Data API request
+### API
+- `rsccThresholdsUrl` viewer prop (plugin config `RSCCConfig.ThresholdsUrl`) sets the URL of the RSCC statistics
+### Bug fixes
+- Experimental Support Confidence (RSCC): the `category` color theme option now only colors residues of the selected category, all others are shown in gray
+
+## [3.0.0] - 2026-12-08
 ### Bug fixes
 - Structures loaded right after creating a `Viewer` or `LigandViewer` were silently dropped (blank viewer, intermittent in Safari 26/Firefox) because setup, including the WebGL canvas, was not finished yet
 ### Breaking Changes

@@ -53,10 +53,12 @@
             const config = _config && JSON.parse(_config)
             const _loadPdbIds = getQueryParam('loadPdbIds')
             const loadPdbIds = _loadPdbIds && JSON.parse(_loadPdbIds)
+            const rsccThresholdsUrl = getQueryParam('rsccThresholdsUrl')
 
             // create an instance of the plugin; `viewer` is set once it is ready, then the menu below (which uses it) is enabled
             let viewer;
             rcsbMolstar.Viewer.create('viewer', {
+                ...(rsccThresholdsUrl ? { rsccThresholdsUrl } : {}),
                 showImportControls: !pdbId,
                 showSessionControls: !pdbId,
                 layoutShowLog: !pdbId,
@@ -643,7 +645,7 @@
                 },
                 {
                     id: 'AF-Q8W3K0-F1',
-                    url: 'https://alphafold.ebi.ac.uk/files/AF-Q8W3K0-F1-model_v4.cif',
+                    url: 'https://alphafold.ebi.ac.uk/files/AF-Q8W3K0-F1-model_v6.cif',
                     info: 'pLDDT coloring (external): Probable disease resistance protein At1g58602'
                 },
                 {
